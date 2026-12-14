@@ -8,6 +8,26 @@ from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 
+def _needs_graphics(snapshot: Snapshot, ctx: StepContext) -> bool:
+    """Button skins are weak evidence. Revisit them on visual clues or a stall."""
+    boxes = snapshot.get("visual_regions") or []
+    if not boxes:
+        return False
+    labels = [r["bbox"] for r in snapshot.get("refs", [])
+              if r.get("role") == "button" and r.get("name") and r.get("bbox")]
+    decorated = sum(
+        any(all(abs(box[k] - label[k]) <= 3 for k in ("x", "y", "width", "height"))
+            for box in boxes) for label in labels
+    )
+    if decorated < 2 or ctx.get("consecutive_failures") or (ctx.get("memory") or {}).get("_stalls"):
+        return True
+    text = str(snapshot.get("text") or "").lower()
+    return any(cue in text for cue in (
+        "trong ảnh", "trên ảnh", "trên hình", "biểu tượng", "sơ đồ", "họa tiết",
+        "màu sắc", "hình vẽ", "image", "symbol", "pattern", "diagram", "color",
+    ))
+
+
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     return route_for_profile(snapshot, ctx, profile="competition")
 
@@ -40,7 +60,7 @@ def route_for_profile(
     use_visual = not sensitive and len(slots) >= 2 and any(
         word in combined for word in ("ấn bản", "kệ sách", "giá trưng bày", "vật phẩm")
     )
-    send_image = not sensitive and not use_visual and bool(img_refs or snapshot.get("visual_regions"))
+    send_image = not sensitive and not use_visual and bool(img_refs or _needs_graphics(snapshot, ctx))
 
     context_id: str | None = None
     if has_otp_input or any(
