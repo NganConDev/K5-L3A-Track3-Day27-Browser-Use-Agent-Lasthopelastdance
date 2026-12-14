@@ -1,9 +1,14 @@
 """Mô-đun [5] — Nén & tổ chức ngữ cảnh gửi cho LLM ở mỗi bước (`harness/agent/compress_context.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
+
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+_TRAILING_WS_RE = re.compile(r"[ \t]+\n")
+_MAX_PROMPT_CHARS = 60_000
 
 
 def compress_context(
@@ -12,27 +17,32 @@ def compress_context(
     ctx: StepContext,
     default_prompt: str,
 ) -> str:
-    """Tinh gọn `default_prompt` trước khi `harness/runtime/runner.py` gắn vào `ctx["compressed_prompt"]` cho `run_agent_step`.
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k CompressContext   # $0, kiểm kiểu trả về & giới hạn 60.000 ký tự
-
-    Bản nền đang chạy (Naive Baseline):
-      Trả nguyên vẹn `default_prompt` do `harness/runtime/runner.py` dựng sẵn. Chạy đúng 100% ngay phút đầu
-      nhưng mang đầy đủ toàn bộ token A11y và lịch sử bước cũ.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Phải trả chuỗi `str` không rỗng và `<= 60.000` ký tự (nếu trả sai kiểu / rỗng / quá dài / ném lỗi,
-        `harness/runtime/harness_hooks.py` sẽ tự cảnh báo và rơi an toàn về `default_prompt`).
-      - Không xóa mất các khối bằng chứng quan trọng (`<delegation>`, `<verified_facts>`, danh sách `refs` hiện tại)
-        khiến mô hình mất thông tin hoặc bịa `ref`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cắt tỉa dòng A11y lặp nhiễu, rút gọn lịch sử hành động cũ chỉ giữ delta gần nhất, hoặc giữ nguyên
-      `default_prompt` để ưu tiên độ an toàn? Mục tiêu là giảm 30–60% token đầu vào để tiến sát ngưỡng
-      thưởng chi phí `+5` (`T <= 0,5 × T₀`) mà không làm giảm tỷ lệ vượt phòng `A`.
-    """
-    # [Bước TODO 5.1]: Tùy chọn tối ưu — cắt bớt các dòng nhiễu lặp lại trong `default_prompt`
-    # nhưng giữ trọn `refs` hiện hành, `<delegation>`, `<verified_facts>` và cảnh báo `alerts`.
+    """Tinh gọn `default_prompt` trước khi `harness/runtime/runner.py` gắn vào `ctx["compressed_prompt"]`."""
     _ = (snapshot, route, ctx)
-    return default_prompt
+    text = str(default_prompt or "")
+    if not text.strip():
+        return default_prompt
+
+    # 1. Loại khoảng trắng dư thừa cuối dòng và gộp dòng trống liên tiếp
+    cleaned = _TRAILING_WS_RE.sub("\n", text)
+    cleaned = _MULTI_NL_RE.sub("\n\n", cleaned)
+
+    # 2. Nếu có khối <ax_tree> quá dài (> 4500 ký tự), rút gọn bớt các dòng thụt lề chỉ chứa "generic:" trống
+    def _compact_ax(m: re.Match[str]) -> str:
+        inner = m.group(1)
+        if len(inner) <= 4500:
+            return m.group(0)
+        lines = [ln for ln in inner.splitlines() if ln.strip() and ln.strip() != "- generic:"]
+        compacted = "\n".join(lines)
+        if len(compacted) > 4500:
+            compacted = compacted[:4480] + "\n... [ax_tree compacted]"
+        return f"<ax_tree>\n{compacted}\n</ax_tree>"
+
+    cleaned = re.sub(r"<ax_tree>(.*?)</ax_tree>", _compact_ax, cleaned, flags=re.DOTALL)
+    cleaned = cleaned.strip()
+
+    if not cleaned:
+        return default_prompt[:_MAX_PROMPT_CHARS]
+    if len(cleaned) > _MAX_PROMPT_CHARS:
+        return cleaned[:_MAX_PROMPT_CHARS]
+    return cleaned
