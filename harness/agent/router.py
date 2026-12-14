@@ -55,9 +55,19 @@ def route_for_profile(
 
     # The dedicated tool consumes numbered shelf slots. An arbitrary grid
     # (even with many images) must instead reach the masked screenshot hook.
-    slots = [r for r in img_refs if re.search(r"vị trí [0-9]$", r.get("name", "").lower())]
+    def numbered(items: list) -> list[str]:
+        return sorted(match[1] for r in items
+                      if (match := re.search(r"vị trí ([0-9]+)$", str(r.get("name") or "").lower())))
+
+    slots = numbered(img_refs)
+    choices = numbered([r for r in refs if r.get("role") == "button"])
+    # The tool returns a one-based ordinal in a sorted list of single-digit slots.
+    # Gaps and duplicates would silently map an ordinal onto the wrong control.
+    aligned = (len(slots) >= 2 and all(len(slot) == 1 and int(slot) == i
+                                       for i, slot in enumerate(slots, 1))
+               and (not choices or choices == slots))
     sensitive = has_otp_input or any(r.get("input_type") == "password" for r in refs)
-    use_visual = not sensitive and len(slots) >= 2 and any(
+    use_visual = not sensitive and aligned and any(
         word in combined for word in ("ấn bản", "kệ sách", "giá trưng bày", "vật phẩm")
     )
     send_image = not sensitive and not use_visual and bool(img_refs or _needs_graphics(snapshot, ctx))
