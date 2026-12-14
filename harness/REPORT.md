@@ -34,10 +34,11 @@
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
 | `public_case_1` | Bản nền (Baseline, `e327815`, lỗi cắt JSON ở `max_output_tokens=600`) | 3/12 (1/4 mỗi lượt) | `1,00 / 0,25 / 0,25 / 0,00` | 28.463 | $0,0043 | N/A | 42,3 |
-| `public_case_1` | **Bản hoàn thiện (`84123fc`)** | 8/12 (L1: 4/4, L2: TIMEOUT, L3: 4/4) | `1,00 / 0,67 / 0,50 / 1,00` | 234.527 (TB 2 lượt qua) | $0,0469 | 0,47× | 80,2 *(0 phạt; +5 thưởng nếu 3/3 = 105,0)* |
-| `public_case_2` | **Bản hoàn thiện (`84123fc`)** | 8/12 (L1: 4/4, L2: TIMEOUT, L3: 4/4) | `1,00 / 0,67 / 0,50 / 1,00` | 270.385 (TB 2 lượt qua) | $0,0579 | 0,48× | 80,2 *(0 phạt; +5 thưởng nếu 3/3 = 105,0)* |
+| `public_case_1` | Bản ổn định (`84123fc`, 3 lượt `grade_local`) | 8/12 (L1: 4/4, L2: TIMEOUT, L3: 4/4) | `1,00 / 0,67 / 0,50 / 1,00` | 234.527 (TB 2 lượt qua) | $0,0469 | 0,47× | 80,2 *(0 phạt; +5 thưởng nếu 3/3 = 105,0)* |
+| `public_case_2` | Bản ổn định (`84123fc`, 3 lượt `grade_local`) | 8/12 (L1: 4/4, L2: TIMEOUT, L3: 4/4) | `1,00 / 0,67 / 0,50 / 1,00` | 270.385 (TB 2 lượt qua) | $0,0579 | 0,48× | 80,2 *(0 phạt; +5 thưởng nếu 3/3 = 105,0)* |
+| `public_case_1` | **Bản tối ưu (`3436dbc`, 1 lượt `watch_agent --live`)** | **4/4** | — | **239.303** | **$0,0450** | **0,45×** | *(0 lỗi, 0 phạt, dư biên dưới trần 0,50× T₀)* |
 
-> *Ghi chú thực nghiệm bác bỏ:* Thử nghiệm siết `<ax_tree>` xuống 2.000 ký tự (`1739a4c` + `caf5cc7`) trên `public_case_1` vẫn qua 8/12 phòng (L1: 4/4, L2: 4/4, L3: TIMEOUT, 0 phạt) nhưng chi phí tăng lên $0,0867 (`0,87× T₀`) do mất ngữ cảnh cuối cây A11y ở Quầy Thu Ngân; đã revert riêng `1739a4c` ở commit `2356a20`.
+> *Ghi chú thực nghiệm bác bỏ:* Thử nghiệm siết `<ax_tree>` xuống 2.000 ký tự (`1739a4c` + `caf5cc7`) trên `public_case_1` vẫn qua 8/12 phòng (L1: 4/4, L2: 4/4, L3: TIMEOUT, 0 phạt) nhưng chi phí tăng lên $0,0867 (`0,87× T₀`) do mất ngữ cảnh cuối cây A11y ở Quầy Thu Ngân; đã revert riêng `1739a4c` ở commit `2356a20`. Ngoài ra, bộ kiểm tổng quát hoá tổng hợp độc lập (22 kịch bản A–D biến thể, giải nghĩa khay ví, decoy mã tem, phân giải cửa phòng Mục Lục, kiểm định tuyến OTP/bánh số) đạt 22/22 PASS; quét chống hardcode đạt 0 vi phạm thực tế.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
