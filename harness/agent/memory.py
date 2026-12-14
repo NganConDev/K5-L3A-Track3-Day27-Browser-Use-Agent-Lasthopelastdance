@@ -71,6 +71,29 @@ def _put_verified(
     }
 
 
+def _track_progress(snapshot: Snapshot, memory: dict[str, Any], ctx: Mapping[str, Any]) -> None:
+    """Recognize unchanged observations and A-B cycles despite fresh browser refs."""
+    controls = tuple(
+        (r.get("role"), r.get("name"), r.get("region"), r.get("checked"),
+         r.get("aria_invalid"), tuple(r.get("options") or ()), str(r.get("bbox")))
+        for r in snapshot.get("refs", [])
+    )
+    # Session-local equality only. Do not retain page contents or input values.
+    state = hash((snapshot.get("text"), snapshot.get("ax_tree"), controls,
+                  tuple(snapshot.get("alerts") or ()), tuple(snapshot.get("statuses") or ()),
+                  str(snapshot.get("visual_regions")), str(ctx.get("form_values")),
+                  ctx.get("submit_count")))
+    events = ctx.get("page_events") or {}
+    history = memory.get("_recent_views") or []
+    if events.get("room_changed") or events.get("form_rebuilt"):
+        history = []
+    history = history[-3:] + [state]
+    memory["_recent_views"] = history
+    unchanged = len(history) >= 3 and history[-3] == history[-2] == state
+    cycle = len(history) == 4 and history[:2] == history[2:]
+    memory["_stalls"] = min(3, memory.get("_stalls", 0) + 1) if unchanged or cycle else 0
+
+
 def update_memory(
     snapshot: Snapshot,
     memory: dict[str, Any],
@@ -106,6 +129,7 @@ def update_memory(
     statuses = list(snapshot.get("statuses") or [])
     step = int((ctx or {}).get("step_index") or 0)
     events = _read_page_events(memory, ctx)
+    _track_progress(snapshot, memory, ctx or {})
 
     # 1. Bảo toàn selected_stamp nếu được nạp sẵn từ runtime (vd. chạy lẻ Quầy Thu Ngân)
     pre_stamp = str(memory.get("selected_stamp") or "").strip()

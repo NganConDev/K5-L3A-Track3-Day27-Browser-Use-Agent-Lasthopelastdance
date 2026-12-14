@@ -86,6 +86,9 @@ def run_agent_step(
     prompt = str(ctx.get("compressed_prompt") or "")
     tool_state = _tool_state(prompt)
     image = bool(route.get("send_image") and not route.get("use_visual_decision"))
+    if (ctx.get("memory") or {}).get("_stalls"):
+        prompt += ("\nTrạng thái đang lặp. Kiểm tra giả thuyết sai, điều kiện còn thiếu và vùng khác. "
+                   "Tìm bằng chứng mới bằng thao tác có thể đảo ngược. Không gửi lại giao dịch.")
     correction = ""
     repair_json = False
     for _ in range(2):
@@ -101,6 +104,8 @@ def run_agent_step(
         action = _extract_action_dict(response)
         repair_json = action is None
         problem = _check_action(action, snapshot, route, tool_state)
+        if action and action.get("type") == "done" and not correction:
+            problem = "Chưa có xác nhận hoàn tất. Kiểm tra một hướng an toàn khác trước khi dừng."
         if not problem:
             return action
         correction = "\n\n" + problem + " Chỉ trả một JSON. Thiếu bằng chứng thì chờ hoặc quan sát thêm."

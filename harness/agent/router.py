@@ -83,22 +83,8 @@ def route_for_profile(
     if send_image and context_id is None:
         context_id = "visual"
 
-    # Phát hiện lặp hành động cùng nút từ progress_log.tried_actions_log
-    # Loại trừ nút xoay bánh số khoá đồng (bánh số / tăng / giảm) vì cần bấm lặp hợp lệ
-    mem = ctx.get("memory") or {}
-    prog = mem.get("progress_log") if isinstance(mem, dict) else {}
-    tlog = prog.get("tried_actions_log") if isinstance(prog, dict) else []
-    repeated_clicks = 0
-    if isinstance(tlog, list) and len(tlog) >= 2:
-        last_fp = str(tlog[-1].get("fingerprint") or "") if isinstance(tlog[-1], dict) else ""
-        last_fp_low = last_fp.lower()
-        is_wheel_btn = "bánh số" in last_fp_low or ": tăng" in last_fp_low or ": giảm" in last_fp_low
-        if last_fp and not is_wheel_btn:
-            for item in reversed(tlog[-4:]):
-                if isinstance(item, dict) and str(item.get("fingerprint") or "") == last_fp:
-                    repeated_clicks += 1
-                else:
-                    break
+    # Repeating an action while its observed value changes is progress.
+    stalls = int((ctx.get("memory") or {}).get("_stalls") or 0)
 
     # 3. Định tuyến model theo độ phức tạp & chi phí
     #    Lưu ý: trên Gemini, output_tokens bao gồm reasoning_tokens nên đặt trần đủ rộng (>= 2048).
@@ -107,22 +93,12 @@ def route_for_profile(
     max_tokens: int | None = 2048
     reason = "chi phí tối ưu: dùng model nhẹ với reasoning low và trần 2048 token tránh cắt JSON"
 
-    if any("bánh số" in str(r.get("name") or "").lower() for r in refs):
-        # Xoay bánh số khoá đồng là thao tác lặp cơ học, giữ model rẻ nhất (reasoning low để đọc đúng tổ hợp)
-        model = cheapest_chat_model()
-        effort = "low"
-        max_tokens = 2048
-        reason = "chi phí tối ưu: xoay bánh số khoá đồng giữ ở model rẻ nhất"
-    elif failures >= 2 or repeated_clicks >= 3:
-        model = "gemini-3.5-flash-lite"
-        effort = "medium"
-        max_tokens = None
-        reason = "nâng bậc mạnh hơn do lỗi lặp hoặc bấm lặp cùng 1 nút >= 3 lần"
-    elif upgrade_requested or failures >= 1 or has_alert or repeated_clicks >= 2:
+    if failures >= 2 or stalls >= 2:
+        model, effort, max_tokens = "gemini-3.5-flash-lite", "medium", None
+        reason = "đổi chiến lược sau nhiều lần lỗi hoặc không tiến triển"
+    elif upgrade_requested or failures or has_alert or stalls:
         model = "gemini-3.1-flash-lite"
-        effort = "low"
-        max_tokens = 2048
-        reason = "nâng bậc trung bình do có cảnh báo/lỗi/bấm lặp/yêu cầu nâng cấp"
+        reason = "kiểm tra lại cảnh báo, lỗi hoặc trạng thái lặp"
     elif context_id in ("khi_ap", "thu_ngan") and any(
         r.get("role") == "combobox" for r in refs
     ) and not has_otp_input:
