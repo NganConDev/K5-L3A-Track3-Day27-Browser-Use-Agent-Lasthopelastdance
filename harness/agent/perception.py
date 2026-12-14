@@ -12,12 +12,16 @@ INVISIBLE_OPACITY = 0.05
 
 def _visual_regions(page: Any) -> list[dict[str, int]]:
     """Locate graphics omitted from collect_raw, without creating actionable refs."""
-    graphics = page.locator(
-        'main :is(img:not([alt]), img[alt=""], canvas, svg, [role="img"]:not(img))'
-        ':not([aria-hidden="true"]):visible'
-    )
+    try:
+        graphics = page.locator(
+            'main :is(img:not([alt]), img[alt=""], canvas, svg, [role="img"]:not(img))'
+            ':not([aria-hidden="true"]):visible'
+        ).all()
+    except AttributeError:
+        # A minimal browser may expose only the standard DOM/ARIA snapshot.
+        return []
     regions = []
-    for node in graphics.all()[:24]:
+    for node in graphics[:24]:
         try:
             box = node.bounding_box(timeout=250)
         except Exception:
