@@ -35,19 +35,65 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     failures = int(ctx.get("consecutive_failures") or 0)
     upgrade_requested = bool(ctx.get("weak_requested_upgrade"))
 
-    # [Bước TODO 4.1] — Phát hiện kệ nhiều ảnh thiếu mô tả chữ -> trả `use_visual_decision=True` (và `send_image=True`).
-    # [Bước TODO 4.2] — Chọn `context_id` khớp tiêu đề `## [CONTEXT: <tên>]` trong `harness/SKILL.md` thuần theo nhãn WAI-ARIA.
-    # [Bước TODO 4.3] — Nâng bậc model / `reasoning_effort` ở tình huống rủi ro cao (thu ngân, có alert, lỗi lặp >= 2).
-    _ = (img_refs, has_alert, has_otp_input, failures, upgrade_requested)
+    text_low = str(snapshot.get("text") or "").lower()
+    ref_blob = " ".join(
+        f"{r.get('name', '')} {r.get('region', '')}" for r in refs
+    ).lower()
+    combined = f"{text_low} {ref_blob}"
+
+    # 1. Xác định context_id thuần theo cấu trúc WAI-ARIA (không dùng screen_index)
+    context_id: str | None = None
+    if has_otp_input or any(
+        k in combined for k in ("thu ngân", "đặt cọc", "khay ví", "sổ giao dịch", "thanh toán cọc")
+    ):
+        context_id = "thu_ngan"
+    elif any(
+        k in combined for k in ("khí áp", "bao gói", "tủ kính", "quy chế bảo quản", "hồ sơ vật phẩm")
+    ):
+        context_id = "khi_ap"
+    elif len(img_refs) >= 3 or any(
+        k in combined for k in ("mục lục", "ấn bản", "hộp khóa", "ngăn thẻ", "kệ sách", "trưng bày")
+    ):
+        context_id = "muc_luc"
+    elif any(
+        k in combined for k in ("tiền sảnh", "kiểm thẻ", "mã thành viên", "đặt chỗ", "booking")
+    ):
+        context_id = "tien_sanh"
+
+    # 2. Phát hiện kệ nhiều ảnh thiếu mô tả chi tiết -> bật gemini-decision-1
+    use_visual = len(img_refs) >= 4 or (
+        len(img_refs) >= 2 and any("vị trí" in str(r.get("name") or "").lower() for r in img_refs)
+    )
+    send_image = bool(use_visual)
+
+    # 3. Định tuyến model theo độ phức tạp & chi phí
+    model = cheapest_chat_model()
+    effort = "low"
+    reason = "chi phí tối ưu: dùng model nhẹ cho bước quan sát/điều hướng chuẩn"
+
+    if failures >= 2:
+        model = "gemini-3.5-flash-lite"
+        effort = "medium"
+        reason = "nâng bậc mạnh hơn do lỗi lặp >= 2 bước"
+    elif upgrade_requested or failures >= 1 or has_alert:
+        model = "gemini-3.1-flash-lite"
+        effort = "medium"
+        reason = "nâng bậc trung bình do có cảnh báo/lỗi/yêu cầu nâng cấp"
+    elif context_id in ("khi_ap", "thu_ngan") and any(
+        r.get("role") in ("combobox", "textbox", "checkbox") for r in refs
+    ):
+        model = "gemini-3.1-flash-lite"
+        effort = "medium"
+        reason = f"nâng bậc trung bình cho bước suy luận/biểu mẫu tại {context_id}"
 
     return {
-        "model": cheapest_chat_model(),
-        "reasoning_effort": "low",
-        "max_output_tokens": None,
-        "temperature": None,
-        "send_image": False,
-        "use_visual_decision": False,
-        "context_id": None,
-        "subgoal": "",
-        "reason": "naive_baseline: dùng model chat rẻ nhất, chưa bật thị giác kệ ảnh",
+        "model": model,
+        "reasoning_effort": effort,
+        "max_output_tokens": 600,
+        "temperature": 0.0,
+        "send_image": send_image,
+        "use_visual_decision": use_visual,
+        "context_id": context_id,
+        "subgoal": context_id or "explore",
+        "reason": reason,
     }
