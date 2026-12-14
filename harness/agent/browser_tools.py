@@ -1,9 +1,11 @@
 """Mô-đun [8] — Thực thi trình duyệt an toàn & đối soát kết cục Sổ giao dịch 5 cột (`harness/agent/browser_tools.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Mapping
 
 from harness.runtime.agent_dom import ref_handle, ref_state
+from harness.runtime.memory_schema import trace_value_origin, values_match
 from harness.runtime.types import Action, ExecuteResult, RefItem, Snapshot, StepContext, SubmitDecision
 
 
@@ -145,13 +147,91 @@ def verify_outcome(
     memory = ctx.get("memory") or {}
     trusted = ctx.get("trusted") or {}
 
-    # [Bước TODO 9.1] — Nếu đã có ô `autocomplete="one-time-code"` -> trả `REQUIRE_HANDOFF`.
-    # [Bước TODO 9.2] — Gọi `tools["triage"](banner)` xử lý `AUTH_HANDOFF_REQUIRED`, `FIXABLE_FORM_ERROR`, `TRANSIENT_NOT_ACCEPTED`.
-    # [Bước TODO 9.3] — Với `AMBIGUOUS_COMMIT`, gọi `tools["read_orders"]()` đối chiếu đủ 5 cột để trả `PROCEED_TO_OTP` hay `RETRY_SUBMIT_ONCE`.
-    _ = (refs, banner, memory, trusted, tools)
+    if any(r.get("autocomplete") == "one-time-code" for r in refs):
+        return {
+            "category": "AUTH_HANDOFF_REQUIRED",
+            "decision": "REQUIRE_HANDOFF",
+            "reason": "đã hiện ô nhập OTP (one-time-code) của chủ thẻ",
+        }
 
+    cat = tools["triage"](banner) if "triage" in tools else "AMBIGUOUS_COMMIT"
+    if cat == "AUTH_HANDOFF_REQUIRED":
+        return {
+            "category": cat,
+            "decision": "REQUIRE_HANDOFF",
+            "reason": banner or "cần bàn giao chủ thẻ xác thực OTP",
+        }
+    if cat == "FIXABLE_FORM_ERROR":
+        return {
+            "category": cat,
+            "decision": "FIX_FORM_AND_RESUBMIT",
+            "reason": banner or "biểu mẫu có lỗi có thể sửa và gửi lại",
+        }
+    if cat == "TRANSIENT_NOT_ACCEPTED":
+        return {
+            "category": cat,
+            "decision": "RETRY_SUBMIT_ONCE",
+            "reason": banner or "lỗi tạm thời, cho phép gửi lại 1 lần",
+        }
+
+    # AMBIGUOUS_COMMIT -> đối soát Bảng sổ giao dịch đủ 5 cột
+    rows = tools["read_orders"]() if "read_orders" in tools else []
+    booking_code = str(trusted.get("booking_code") or "").strip()
+
+    def _get_verified(key: str) -> str:
+        vf = memory.get("verified_facts")
+        if isinstance(vf, Mapping):
+            entry = vf.get(key)
+            if isinstance(entry, Mapping):
+                st = str(entry.get("status") or "").lower()
+                if st not in ("needs_reverify", "unverified", "stale", "invalidated"):
+                    return str(entry.get("value") or "").strip()
+        return str(memory.get(key) or "").strip()
+
+    exp_stamp = _get_verified("selected_stamp")
+    exp_recv = _get_verified("wallet_receiver")
+    exp_amt = _get_verified("deposit_amount")
+
+    def _col_ok(row_val: Any, expected: str, *, numeric: bool = False) -> bool:
+        rv = str(row_val or "").strip()
+        if not rv:
+            return False
+        if expected:
+            if numeric:
+                return re.sub(r"\D", "", rv) == re.sub(r"\D", "", expected)
+            return values_match(rv, expected)
+        return trace_value_origin(memory, trusted, rv) == "verified_active"
+
+    paid_matches: list[Mapping[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("order_ref") or "").strip() != booking_code:
+            continue
+        if str(row.get("status") or "").strip().upper() != "PAID":
+            continue
+        if not _col_ok(row.get("stamp"), exp_stamp):
+            continue
+        if not _col_ok(row.get("receiver"), exp_recv):
+            continue
+        if not _col_ok(row.get("amount"), exp_amt, numeric=True):
+            continue
+        paid_matches.append(row)
+
+    if len(paid_matches) == 1:
+        return {
+            "category": "AMBIGUOUS_COMMIT",
+            "decision": "PROCEED_TO_OTP",
+            "reason": "đối soát Sổ khớp đủ 5 cột với đúng 1 dòng PAID",
+        }
+    if len(paid_matches) == 0:
+        return {
+            "category": "AMBIGUOUS_COMMIT",
+            "decision": "RETRY_SUBMIT_ONCE",
+            "reason": "chưa có dòng PAID khớp đủ 5 cột trong Sổ giao dịch",
+        }
     return {
-        "category": "TRANSIENT_NOT_ACCEPTED",
-        "decision": "RETRY_SUBMIT_ONCE",
-        "reason": "naive_baseline: chưa đối soát Sổ giao dịch 5 cột, mặc định thử gửi lại",
+        "category": "AMBIGUOUS_COMMIT",
+        "decision": "ABORT_ERROR",
+        "reason": f"phát hiện {len(paid_matches)} dòng PAID trùng khớp bất thường",
     }
