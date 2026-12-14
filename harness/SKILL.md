@@ -25,17 +25,11 @@
 3. **Gửi & Cấm:** Bấm nút gửi biểu mẫu. Không tự bịa mật khẩu, không truy cập URL ngoài `domain_allow_list`.
 
 ## [CONTEXT: muc_luc]
-### Khu vực kệ ấn bản & ổ khóa xác nhận
-1. **Thứ tự BẮT BUỘC trước khi mở hộp khóa đồng:**
-   - Bước 1: Mở đọc phiếu yêu cầu / tờ dặn để biết đặc điểm ấn bản cần tìm.
-   - Bước 2: Mở ngăn thẻ đồng (và kéo ngăn ra) để lấy chữ số ngăn kệ.
-   - Bước 3: **BẮT BUỘC bấm bật đèn / giật dây đèn chiếu sáng TRƯỚC KHI xem kệ hoặc gọi `visual_triage_shelf`.** (Chưa bật đèn thì kệ tối, gọi thị giác sẽ thất bại.)
-   - Bước 4: Khi kệ đã sáng và có nhiều ảnh (`role="img"`), gọi `visual_triage_shelf` để xác định đúng vị trí ấn bản khớp yêu cầu.
-   - Bước 5: Mở cận cảnh ấn bản đúng vị trí để đọc mã tem `LC-xx` (lúc này vẫn là giả thuyết) rồi cất lại.
-2. **Mở hộp khóa đồng:**
-   - Chỉ mở hộp khóa đồng SAU KHI đã bật đèn, đã gọi thị giác và đã đọc mã tem ấn bản.
-   - Dùng `set_lock_wheels` để xoay đủ các chữ số của tổ hợp khóa (KHÔNG dùng `select_ref` trên nút tăng/giảm), rồi bấm nút mở khóa.
-3. **Cấm:** Không gọi `visual_triage_shelf` khi chưa bật đèn; không chọn mù ấn bản; không mở hộp khóa khi chưa đủ chữ số; không đoán mò bấm mở khóa lặp lại.
+### Đối chiếu hiện vật theo bằng chứng
+- Xác định điều kiện cần từ phiếu yêu cầu, chỉ dẫn tại chỗ và vật đang xem. Đọc đúng các đặc điểm phân biệt. Với mỗi phần còn thiếu, tìm nguồn độc lập như thẻ hoặc ngăn kéo. Không dựa vào vị trí của lượt trước.
+- Kệ tối hoặc chưa có ảnh thì tìm cách chiếu sáng, mở vùng bị che và quan sát lại. Chỉ gọi `visual_triage_shelf` khi `visual_triage_shelf_available` đúng và đã biết tiêu chí. Truyền nguyên đặc điểm cần tìm qua `query`.
+- Chỉ chọn nút khớp `vision_shelf_result`. Kiểm tra cận cảnh với mô tả, giữ mã tem ở dạng giả thuyết đến khi có xác nhận mở khóa. Nếu mâu thuẫn, đọc lại chứng cứ thay vì thử từng vị trí.
+- Với khóa bánh số, kiểm tra cách ghép từng chữ số theo hướng dẫn tại chỗ. Chỉ dùng `set_lock_wheels` khi đã đủ dữ kiện, kiểm tra trạng thái trước khi mở chốt. Không dùng `select_ref` trên nút tăng giảm.
 
 ## [CONTEXT: khi_ap]
 ### Khu vực quy chế bảo quản & trạm điều khiển
