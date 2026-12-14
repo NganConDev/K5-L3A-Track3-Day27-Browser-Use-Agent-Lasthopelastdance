@@ -42,11 +42,46 @@ def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResu
 
     ref = str(action.get("ref") or "")
     item = _find_ref(snapshot, ref)
+    if item is None:
+        return {
+            "ok": False,
+            "error_code": "NOT_FOUND",
+            "need_reobserve": True,
+            "detail": f"không tìm thấy ref {ref} trong snapshot",
+        }
 
-    # [Bước TODO 8.1] — Kiểm `item is None` -> `NOT_FOUND`; kiểm trùng `(name, role)` -> lọc theo `region`
-    # hoặc trả `AMBIGUOUS_TARGET` (`need_reobserve=True`).
-    # [Bước TODO 8.2] — Gọi `st = ref_state(page, ref)`: nếu `!connected` hoặc lệch `fingerprint` -> trả `STALE_REF`.
-    _ = (item, ref_state)
+    same_role_name = [
+        r for r in (snapshot.get("refs") or [])
+        if r.get("role") == item.get("role") and r.get("name") == item.get("name")
+    ]
+    if len(same_role_name) >= 2:
+        req_region = str(action.get("region") or "").strip()
+        if not req_region:
+            return {
+                "ok": False,
+                "error_code": "AMBIGUOUS_TARGET",
+                "need_reobserve": True,
+                "detail": f"trùng {len(same_role_name)} phần tử ({item.get('role')}, {item.get('name')}), thiếu region",
+            }
+        matched = [r for r in same_role_name if str(r.get("region") or "").strip() == req_region]
+        if len(matched) != 1:
+            return {
+                "ok": False,
+                "error_code": "AMBIGUOUS_TARGET",
+                "need_reobserve": True,
+                "detail": f"region={req_region!r} không phân giải duy nhất ({len(matched)} khớp)",
+            }
+        item = matched[0]
+        ref = str(item.get("ref") or ref)
+
+    st = ref_state(page, ref)
+    if not st.get("connected") or st.get("fingerprint") != item.get("fingerprint"):
+        return {
+            "ok": False,
+            "error_code": "STALE_REF",
+            "need_reobserve": True,
+            "detail": f"ref {ref} đã rời DOM hoặc lệch vân tay ({st.get('fingerprint')} != {item.get('fingerprint')})",
+        }
 
     el = ref_handle(page, ref)
     if el is None:
