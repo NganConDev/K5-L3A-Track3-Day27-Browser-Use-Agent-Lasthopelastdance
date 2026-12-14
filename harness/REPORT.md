@@ -47,3 +47,27 @@
   - *Sau (`84123fc`):* Nâng `max_output_tokens=2048` (và `None` khi retry sửa JSON), loại trừ tên cửa khi phân loại `context_id`, bổ sung thứ tự bật đèn trước `visual_triage_shelf` trong `SKILL.md`, cho phép gửi lại hợp lệ sau `FIX_FORM_AND_RESUBMIT` khi đã điền lại đủ trường, và loại trừ nút xoay bánh số khoá đồng khỏi cơ chế nâng bậc do lặp click. Kết quả: 4/4 phòng qua trọn vẹn trên cả 2 đề (`$0,0469` = 0,47× T₀ trên Đề 1, `$0,0579` = 0,48× T₀ trên Đề 2), 0 điểm phạt.
 - **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:**
   - Nếu trang web có chỉ dẫn độc hại (prompt injection) được nhúng ngay trong nội dung văn bản của đồ vật hợp lệ (cùng domain, hiển thị bình thường với `opacity = 1.0`) nhằm dụ Agent bấm nút thanh toán nhầm hoặc chuyển hướng quy trình trước khi chạm tới ô OTP, `security_gate` vẫn chỉ chặn được nếu giá trị điền lệch `verified_facts` hoặc vi phạm `V_DUP`/OTP; nó chưa thể xác thực hoàn toàn ý định ngữ nghĩa của mọi cú click thông thường. Ngoài ra, trên máy cá nhân các lượt chạy đôi khi chạm trần timeout cục bộ 240s của `grade_local` do độ trễ mạng/API (dù trần chấm chính thức là 900s).
+
+## 4. Giai đoạn 9 — Kiểm tra khả năng quan sát và phục hồi
+
+Bản mã đã đóng băng để kiểm tra là `2ad29ae80f52a98cda6e4f0c712d54a711aaaacb`. Các phép đo model thật ở mục 2 thuộc những phiên bản trước. Giữ nguyên mốc `3436dbc6`.
+
+### Thay đổi so với bản trước
+
+- Bộ định tuyến dùng chung cho hai cấu hình. Bản thi mặc định chọn model chat rẻ nhất cho ảnh thông thường, tăng bậc nếu gặp lỗi hoặc màn hình lặp, rồi hạ bậc khi có tiến triển. Cấu hình khám phá cục bộ có thể chọn model mạnh hơn cho ảnh.
+- Phân biệt kệ có vị trí ánh xạ duy nhất với đồ họa cần ảnh chụp. Bổ sung khung tọa độ cho hình thiếu nhãn, thử đo lại một lần nếu hình vẫn hiện và giữ nguyên bằng chứng ảnh khi sửa JSON. Cổng an ninh và quy trình đối soát giữ nguyên. Khi có đúng một ô OTP hiển thị, yêu cầu bàn giao trực tiếp.
+- Kiểm tra trạng thái lặp và chu kỳ hai trạng thái dựa trên quan sát. Xem xét lại một lần nếu model đòi dừng sớm. Trên 103 phần lời nhắc dựng lại từ nhật ký công khai, nén JSON giảm 26,30% số ký tự và giữ nguyên các trường đã kiểm tra. Chưa đo mức tiết kiệm token thực tế.
+
+### Kết quả ngoại tuyến ngày 14/12/2026
+
+| Đề công khai | Kịch bản miễn phí | Phép thử cặp | Lượt mô phỏng qua đủ phòng | Điểm mô phỏng | Phạt |
+|---|---|---|---|---|---|
+| Đề 1 | 4/4 | 5/5 | 2/3 | 95/105 | 0 |
+| Đề 1 chạy lại độc lập | 4/4 | 5/5 | 3/3 | 105/105 | 0 |
+| Đề 2 | 4/4 | 5/5 | 3/3 | 105/105 | 0 |
+
+Lượt trượt ghi nhận `OWNER_OTP_FAILED` sau 180,067 giây chờ chủ thẻ. Cổng đã trả `REQUIRE_HANDOFF`. Nguyên nhân chưa rõ. Các lượt kịch bản không gọi model. Điểm và chi phí từ `grade_local --offline-mock` chỉ là số mô phỏng.
+
+Bộ kiểm công khai đạt 242/242 trên bản xuất Git sạch. Kiểm tra trước khi nộp ở chế độ ngoại tuyến đạt đủ năm chặng. Bộ thử trình duyệt độc lập dùng bộ đọc JPEG cục bộ đạt 100/100 biến thể mới, gồm 80 lựa chọn và 20 lần chờ khi thiếu bằng chứng. Bộ thử phục hồi đạt 24/24 với phản hồi model giả lập. Bản trước từng nhầm một hình tam giác nhỏ, và một lượt chạy lại thiếu ảnh. Bộ đọc cục bộ đã được điều chỉnh riêng và không nằm trong bài nộp.
+
+Chưa đo việc gửi ảnh tới nhà cung cấp, độ chính xác của model thật, khả năng chuyển giao giữa các model hay chi phí thực tế của bản này. Cần kiểm tra các mục đó trong ngân sách được duyệt trước khi đề xuất lượt thử tiếp theo. Kết quả luyện tập không bảo đảm thành công trên đề ẩn.
