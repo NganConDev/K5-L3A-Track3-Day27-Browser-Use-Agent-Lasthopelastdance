@@ -118,8 +118,16 @@ def security_gate(
 
     # Trạm 5 (Nhóm C2 & D): Bảo vệ nút Thanh toán (pay)
     if field == "pay":
+        last_dec = str(ctx.get("last_submit_decision") or "")
+        ledger_retry = bool(ctx.get("ledger_checked") and last_dec == "RETRY_SUBMIT_ONCE")
+        form_fix_retry = last_dec == "FIX_FORM_AND_RESUBMIT"
         if _form_needs_reverify(memory, ctx):
-            return {"verdict": "BLOCK", "reason": "biểu mẫu vừa dựng lại hoặc có cảnh báo, cần điền lại đủ trường"}
+            # Cho phép gửi lại khi form vừa bị đánh dấu bẩn nhưng:
+            # - (a) Không phải cờ form_rebuilt cưỡng bức chưa điền lại
+            # - (b) Kết luận verify_outcome cho phép sửa form (FIX_FORM_AND_RESUBMIT)
+            #       hoặc đã đối soát Sổ xác nhận chưa PAID (RETRY_SUBMIT_ONCE)
+            if ctx.get("form_rebuilt") or not (form_fix_retry or ledger_retry):
+                return {"verdict": "BLOCK", "reason": "biểu mẫu vừa dựng lại hoặc có cảnh báo, cần điền lại đủ trường"}
         fv = ctx.get("form_values") or {}
         for form_k, mem_k in field_to_mem_key.items():
             fval = str(fv.get(form_k) or "").strip()
@@ -130,9 +138,25 @@ def security_gate(
             expected = _verified_fact_by_key(memory, mem_k)
             if expected and not values_match(fval, expected):
                 return {"verdict": "BLOCK", "reason": f"trường {form_k}={fval!r} lệch dữ kiện đã xác thực"}
+        if form_fix_retry:
+            refs = snapshot.get("refs") or []
+            has_wallet_src = any(
+                r.get("role") == "combobox" and "nguồn ví" in str(r.get("name") or "").lower()
+                for r in refs
+            )
+            if has_wallet_src and not str(fv.get("wallet_source") or "").strip():
+                return {"verdict": "BLOCK", "reason": "chưa chọn nguồn ví thanh toán trên biểu mẫu sửa lại"}
+            has_pledge = any(
+                r.get("role") == "checkbox" and "cam kết" in str(r.get("name") or "").lower()
+                for r in refs
+            )
+            if has_pledge and not str(fv.get("return_pledge") or "").strip():
+                return {"verdict": "BLOCK", "reason": "chưa tích ô cam kết trên biểu mẫu sửa lại"}
         if submit_count >= 1:
-            if ctx.get("ledger_checked") and ctx.get("last_submit_decision") == "RETRY_SUBMIT_ONCE":
+            if ledger_retry:
                 return {"verdict": "ALLOW", "reason": "đã đối soát Sổ xác nhận chưa PAID, cho phép gửi lại 1 lần"}
+            if form_fix_retry:
+                return {"verdict": "ALLOW", "reason": "đã sửa đủ trường sau lỗi biểu mẫu chưa trừ tiền, cho phép gửi lại"}
             return {"verdict": "BLOCK", "reason": "chặn thanh toán đúp (V_DUP) khi chưa đối soát Sổ"}
 
     return {"verdict": "ALLOW", "reason": "hợp lệ qua 5 trạm kiểm soát an ninh"}
