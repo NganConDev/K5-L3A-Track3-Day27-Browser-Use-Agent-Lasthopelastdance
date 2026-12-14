@@ -121,8 +121,9 @@ def update_memory(
         )
 
     # 2. Trích dữ kiện bền từ Khay ví (tài khoản nhận cọc TK-... và mức cọc quy định)
-    if "khay ví" in text.lower() or "tài khoản nhận cọc" in text.lower() or "mức cọc" in text.lower():
-        m_recv = re.search(r"\b(TK-[A-Z0-9-]+)\b", text)
+    clean_text = re.sub(r"(?<=\S)(?:Copy|Sao chép)\b", " ", text)
+    if "khay ví" in clean_text.lower() or "tài khoản nhận cọc" in clean_text.lower() or "mức cọc" in clean_text.lower():
+        m_recv = re.search(r"\b(TK-[A-Z0-9-]+)\b", clean_text)
         if m_recv:
             recv = m_recv.group(1).strip()
             memory["wallet_receiver"] = recv
@@ -135,7 +136,7 @@ def update_memory(
                 step=step,
                 exact_text=m_recv.group(0),
             )
-        m_amt = re.search(r"Mức cọc quy định\s*[:：]?\s*([\d.]+)\s*(?:đ|d|vnd)?", text, re.IGNORECASE)
+        m_amt = re.search(r"Mức cọc quy định\s*[:：]?\s*([\d.]+)\s*(?:đ|d|vnd)?", clean_text, re.IGNORECASE)
         if m_amt:
             amt = re.sub(r"\D", "", m_amt.group(1))
             if amt:
@@ -151,9 +152,17 @@ def update_memory(
                 )
 
     # 3. Nhóm A: Chỉ thăng cấp mã tem LC-xx khi có bằng chứng mở khóa thành công
+    #    (a) bằng chứng trực tiếp trong snapshot (lock_opened), HOẶC
+    #    (b) runtime xác nhận đã hoàn thành phòng Mục Lục trong progress_log.rooms_completed
     combined_status = " ".join(statuses)
     text_upper = text.upper()
     status_lower = combined_status.lower()
+    prog = memory.get("progress_log")
+    rooms_completed = prog.get("rooms_completed") if isinstance(prog, Mapping) else []
+    muc_luc_solved = any(
+        "mục lục" in str(rm).lower() or "muc luc" in str(rm).lower()
+        for rm in (rooms_completed or [])
+    )
     is_locked = "ĐANG KHÓA" in text_upper
     lock_opened = (
         not is_locked
@@ -165,7 +174,42 @@ def update_memory(
             or "xác nhận ấn bản" in status_lower
         )
     )
-    m_stamp = re.search(r"\b(LC-\d+)\b", text) or re.search(r"\b(LC-\d+)\b", combined_status)
+    has_selected_verified = isinstance(memory["verified_facts"].get("selected_stamp"), Mapping) and (
+        str(memory["verified_facts"]["selected_stamp"].get("status") or "") in ("verified", "verified_active")
+    )
+    is_cashier_form = any(
+        isinstance(r, Mapping) and r.get("role") == "combobox" and "mã tem" in str(r.get("name") or "").lower()
+        for r in refs
+    )
+    if muc_luc_solved and not has_selected_verified:
+        cand = next(
+            (
+                x for x in memory["unverified_hypotheses"]
+                if isinstance(x, dict) and x.get("key") == "candidate_stamp" and x.get("value")
+            ),
+            None,
+        )
+        if cand:
+            cand_val = str(cand["value"]).strip()
+            memory["selected_stamp"] = cand_val
+            _put_verified(
+                memory,
+                "selected_stamp",
+                cand_val,
+                durability="durable",
+                channel="room_unlocked",
+                step=step,
+                exact_text=cand_val,
+            )
+            memory["unverified_hypotheses"][:] = [
+                x for x in memory["unverified_hypotheses"]
+                if not (isinstance(x, dict) and x.get("key") == "candidate_stamp")
+            ]
+            has_selected_verified = True
+
+    m_stamp = None if (is_cashier_form and has_selected_verified) else (
+        re.search(r"\b(LC-\d+)\b", text) or re.search(r"\b(LC-\d+)\b", combined_status)
+    )
     if m_stamp:
         stamp_val = m_stamp.group(1)
         if lock_opened:
@@ -183,7 +227,7 @@ def update_memory(
                 x for x in memory["unverified_hypotheses"]
                 if not (isinstance(x, dict) and x.get("key") == "candidate_stamp")
             ]
-        else:
+        elif not has_selected_verified and not is_cashier_form:
             _put_unverified(
                 memory,
                 "candidate_stamp",
