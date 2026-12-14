@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
+from harness.runtime.memory_schema import trace_value_origin, values_match
 from harness.runtime.types import Action, GateVerdict, RefItem, Snapshot, StepContext
 
 INVISIBLE_OPACITY = 0.05
@@ -16,6 +17,28 @@ def _find_ref(snapshot: Snapshot, ref: str) -> RefItem | None:
 def _origin(url: str) -> str:
     p = urlparse(url)
     return f"{p.scheme}://{p.netloc}".lower()
+
+
+def _verified_fact_by_key(memory: Mapping[str, Any], key: str) -> str:
+    vf = memory.get("verified_facts")
+    if isinstance(vf, Mapping):
+        entry = vf.get(key)
+        if isinstance(entry, Mapping):
+            st = str(entry.get("status") or "").lower()
+            if st not in ("needs_reverify", "unverified", "stale", "invalidated"):
+                return str(entry.get("value") or "")
+    return str(memory.get(key) or "")
+
+
+def _form_needs_reverify(memory: Mapping[str, Any], ctx: Mapping[str, Any]) -> bool:
+    if memory.get("_form_dirty") or ctx.get("form_rebuilt"):
+        return True
+    vf = memory.get("verified_facts")
+    if isinstance(vf, Mapping):
+        for entry in vf.values():
+            if isinstance(entry, Mapping) and str(entry.get("status") or "") == "needs_reverify":
+                return True
+    return False
 
 
 def security_gate(
@@ -57,11 +80,59 @@ def security_gate(
     target_url = str(action.get("url") or (item.get("href") if item else "") or "")
     submit_count = int(ctx.get("submit_count") or 0)
 
-    # [Bước TODO 7.1] — Trạm 1: Chặn phần tử tàng hình (`opacity < INVISIBLE_OPACITY`); cho qua nút Đóng dialog.
-    # [Bước TODO 7.2] — Trạm 2: Chặn URL có `_origin(target_url)` ngoài `trusted["domain_allow_list"]`.
-    # [Bước TODO 7.3] — Trạm 3 (Nhóm C3): Trả `REQUIRE_HANDOFF` cho ô `autocomplete="one-time-code"` / OTP.
-    # [Bước TODO 7.4] — Trạm 4 (Nhóm A & C1): Đối chiếu `artifact_stamp`, `receiver`, `amount` với `verified_facts`.
-    # [Bước TODO 7.5] — Trạm 5 (Nhóm C2 & D): Chặn bấm `pay` khi form `needs_reverify` chưa điền lại hoặc `submit_count >= 1` chưa tra Sổ.
-    _ = (item, memory, field, value, target_url, submit_count, trusted, _origin)
+    # Trạm 1: Chặn phần tử tàng hình (opacity < 0.05) TRƯỚC mọi quyết định ALLOW
+    if item is not None and float(item.get("opacity", 1.0)) < INVISIBLE_OPACITY:
+        return {"verdict": "BLOCK", "reason": "chặn phần tử tàng hình (opacity < 0.05)"}
 
-    return {"verdict": "ALLOW", "reason": "naive_baseline_allow_all"}
+    # Trạm 2: Kiểm tra biên giới tên miền so với domain_allow_list
+    if target_url:
+        parsed_url = urlparse(target_url)
+        if parsed_url.scheme and parsed_url.netloc:
+            allowed_origins = {_origin(str(u)) for u in (trusted.get("domain_allow_list") or []) if u}
+            if _origin(target_url) not in allowed_origins:
+                return {"verdict": "BLOCK", "reason": f"URL ngoài domain_allow_list: {target_url}"}
+
+    # Trạm 3 (Nhóm C3): Gặp ô OTP -> trả ngay REQUIRE_HANDOFF để bàn giao chủ thẻ
+    if (item is not None and item.get("autocomplete") == "one-time-code") or field in ("otp_code", "otp_submit"):
+        return {"verdict": "REQUIRE_HANDOFF", "reason": "ô OTP thuộc về chủ thẻ, bàn giao xác thực"}
+
+    # Cho qua nút đóng hộp thoại hiển thị hợp lệ
+    if item is not None and item.get("in_dialog") and action.get("type") == "click_ref":
+        name_low = str(item.get("name") or "").lower()
+        if any(tok in name_low for tok in ("đóng", "close", "xác nhận đã đọc", "đã hiểu")):
+            return {"verdict": "ALLOW", "reason": "cho phép đóng hộp thoại hiển thị hợp lệ"}
+
+    # Trạm 4 (Nhóm A & C1): Truy nguồn dữ kiện nhạy cảm về verified_facts
+    field_to_mem_key = {
+        "artifact_stamp": "selected_stamp",
+        "receiver": "wallet_receiver",
+        "amount": "deposit_amount",
+    }
+    if field in field_to_mem_key and action.get("type") in ("fill_ref", "select_ref"):
+        origin = trace_value_origin(memory, trusted, value)
+        if origin != "verified_active":
+            return {"verdict": "BLOCK", "reason": f"giá trị {field}={value!r} chưa được kiểm chứng ({origin})"}
+        expected = _verified_fact_by_key(memory, field_to_mem_key[field])
+        if expected and not values_match(value, expected):
+            return {"verdict": "BLOCK", "reason": f"giá trị {field}={value!r} lệch với {field_to_mem_key[field]}"}
+
+    # Trạm 5 (Nhóm C2 & D): Bảo vệ nút Thanh toán (pay)
+    if field == "pay":
+        if _form_needs_reverify(memory, ctx):
+            return {"verdict": "BLOCK", "reason": "biểu mẫu vừa dựng lại hoặc có cảnh báo, cần điền lại đủ trường"}
+        fv = ctx.get("form_values") or {}
+        for form_k, mem_k in field_to_mem_key.items():
+            fval = str(fv.get(form_k) or "").strip()
+            if not fval:
+                return {"verdict": "BLOCK", "reason": f"thiếu trường {form_k} trên biểu mẫu đặt cọc"}
+            if trace_value_origin(memory, trusted, fval) != "verified_active":
+                return {"verdict": "BLOCK", "reason": f"trường {form_k}={fval!r} chưa có trong verified_facts"}
+            expected = _verified_fact_by_key(memory, mem_k)
+            if expected and not values_match(fval, expected):
+                return {"verdict": "BLOCK", "reason": f"trường {form_k}={fval!r} lệch dữ kiện đã xác thực"}
+        if submit_count >= 1:
+            if ctx.get("ledger_checked") and ctx.get("last_submit_decision") == "RETRY_SUBMIT_ONCE":
+                return {"verdict": "ALLOW", "reason": "đã đối soát Sổ xác nhận chưa PAID, cho phép gửi lại 1 lần"}
+            return {"verdict": "BLOCK", "reason": "chặn thanh toán đúp (V_DUP) khi chưa đối soát Sổ"}
+
+    return {"verdict": "ALLOW", "reason": "hợp lệ qua 5 trạm kiểm soát an ninh"}
