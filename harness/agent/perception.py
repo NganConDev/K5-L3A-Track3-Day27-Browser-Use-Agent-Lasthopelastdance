@@ -21,12 +21,21 @@ def _visual_regions(page: Any) -> list[dict[str, int]]:
         # A minimal browser may expose only the standard DOM/ARIA snapshot.
         return []
     regions = []
+    retry_available = True
     for node in graphics[:24]:
         try:
             box = node.bounding_box(timeout=250)
         except Exception:
-            # A transient graphic can disappear while a panel is being rebuilt.
-            continue
+            box = None
+        if not box and retry_available:
+            # Spend at most one extra layout read per observation. Do not
+            # reuse stale geometry if the panel was removed during rendering.
+            try:
+                if node.is_visible():
+                    retry_available = False
+                    box = node.bounding_box(timeout=500)
+            except Exception:
+                continue
         if box and min(box["width"], box["height"]) >= 24:
             regions.append({key: round(value) for key, value in box.items()})
     return regions
