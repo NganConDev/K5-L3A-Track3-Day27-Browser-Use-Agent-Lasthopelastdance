@@ -77,6 +77,11 @@ def run_agent_step(
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
     """One metered proposal and at most one correction, retaining visual evidence."""
+    otp = [r for r in snapshot.get("refs", []) if r.get("autocomplete") == "one-time-code"
+           and r.get("ref") and float(r.get("opacity", 1)) >= 0.05]
+    if len(otp) == 1:
+        return {"type": "request_handoff", "ref": otp[0]["ref"], "reason": "Bàn giao OTP cho chủ thẻ."}
+
     system = llm_tools["compose_system_prompt"](route.get("context_id"))
     prompt = str(ctx.get("compressed_prompt") or "")
     tool_state = _tool_state(prompt)
