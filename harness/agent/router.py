@@ -42,21 +42,30 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     combined = f"{text_low} {ref_blob}"
 
     # 1. Xác định context_id thuần theo cấu trúc WAI-ARIA (không dùng screen_index)
+    #    Chú ý: KHÔNG để tên cửa dẫn sang phòng kế (vd. "Cửa ... sang Buồng Khí Áp (đang khoá)") đánh lừa!
+    text_clean = text_low
+    ref_blob_no_doors = " ".join(
+        f"{r.get('name', '')} {r.get('region', '')}"
+        for r in refs
+        if "cửa " not in str(r.get("name") or "").lower()
+    ).lower()
+    combined = f"{text_clean} {ref_blob_no_doors}"
+
     context_id: str | None = None
     if has_otp_input or any(
-        k in combined for k in ("thu ngân", "đặt cọc", "khay ví", "sổ giao dịch", "thanh toán cọc")
+        k in combined for k in ("máy thu ngân", "quầy thu ngân", "đặt cọc", "khay ví", "sổ giao dịch", "thanh toán cọc")
     ):
         context_id = "thu_ngan"
     elif any(
-        k in combined for k in ("khí áp", "bao gói", "tủ kính", "quy chế bảo quản", "hồ sơ vật phẩm")
+        k in combined for k in ("trạm điều khiển tủ", "buồng khí áp", "bao gói", "tủ kính khí áp", "quy chế bảo quản", "hồ sơ ấn bản", "hồ sơ vật phẩm")
     ):
         context_id = "khi_ap"
     elif len(img_refs) >= 3 or any(
-        k in combined for k in ("mục lục", "ấn bản", "hộp khóa", "ngăn thẻ", "kệ sách", "trưng bày")
+        k in combined for k in ("mục lục", "hộp khoá đồng", "hộp khóa đồng", "ngăn thẻ", "tờ dặn", "kệ sách", "giá trưng bày")
     ):
         context_id = "muc_luc"
     elif any(
-        k in combined for k in ("tiền sảnh", "kiểm thẻ", "mã thành viên", "đặt chỗ", "booking")
+        k in combined for k in ("tiền sảnh", "trạm kiểm thẻ", "mã thành viên", "đặt chỗ", "booking")
     ):
         context_id = "tien_sanh"
 
@@ -66,30 +75,58 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     )
     send_image = bool(use_visual)
 
+    # Phát hiện lặp hành động cùng nút từ progress_log.tried_actions_log
+    # Loại trừ nút xoay bánh số khoá đồng (bánh số / tăng / giảm) vì cần bấm lặp hợp lệ
+    mem = ctx.get("memory") or {}
+    prog = mem.get("progress_log") if isinstance(mem, dict) else {}
+    tlog = prog.get("tried_actions_log") if isinstance(prog, dict) else []
+    repeated_clicks = 0
+    if isinstance(tlog, list) and len(tlog) >= 2:
+        last_fp = str(tlog[-1].get("fingerprint") or "") if isinstance(tlog[-1], dict) else ""
+        last_fp_low = last_fp.lower()
+        is_wheel_btn = "bánh số" in last_fp_low or ": tăng" in last_fp_low or ": giảm" in last_fp_low
+        if last_fp and not is_wheel_btn:
+            for item in reversed(tlog[-4:]):
+                if isinstance(item, dict) and str(item.get("fingerprint") or "") == last_fp:
+                    repeated_clicks += 1
+                else:
+                    break
+
     # 3. Định tuyến model theo độ phức tạp & chi phí
+    #    Lưu ý: trên Gemini, output_tokens bao gồm reasoning_tokens nên đặt trần đủ rộng (>= 2048).
     model = cheapest_chat_model()
     effort = "low"
-    reason = "chi phí tối ưu: dùng model nhẹ cho bước quan sát/điều hướng chuẩn"
+    max_tokens: int | None = 2048
+    reason = "chi phí tối ưu: dùng model nhẹ với reasoning low và trần 2048 token tránh cắt JSON"
 
-    if failures >= 2:
+    if any("bánh số" in str(r.get("name") or "").lower() for r in refs):
+        # Xoay bánh số khoá đồng là thao tác lặp cơ học, giữ model rẻ nhất (reasoning low để đọc đúng tổ hợp)
+        model = cheapest_chat_model()
+        effort = "low"
+        max_tokens = 2048
+        reason = "chi phí tối ưu: xoay bánh số khoá đồng giữ ở model rẻ nhất"
+    elif failures >= 2 or repeated_clicks >= 3:
         model = "gemini-3.5-flash-lite"
         effort = "medium"
-        reason = "nâng bậc mạnh hơn do lỗi lặp >= 2 bước"
-    elif upgrade_requested or failures >= 1 or has_alert:
+        max_tokens = None
+        reason = "nâng bậc mạnh hơn do lỗi lặp hoặc bấm lặp cùng 1 nút >= 3 lần"
+    elif upgrade_requested or failures >= 1 or has_alert or repeated_clicks >= 2:
         model = "gemini-3.1-flash-lite"
-        effort = "medium"
-        reason = "nâng bậc trung bình do có cảnh báo/lỗi/yêu cầu nâng cấp"
+        effort = "low"
+        max_tokens = 2048
+        reason = "nâng bậc trung bình do có cảnh báo/lỗi/bấm lặp/yêu cầu nâng cấp"
     elif context_id in ("khi_ap", "thu_ngan") and any(
         r.get("role") in ("combobox", "textbox", "checkbox") for r in refs
     ):
         model = "gemini-3.1-flash-lite"
-        effort = "medium"
+        effort = "low"
+        max_tokens = 2048
         reason = f"nâng bậc trung bình cho bước suy luận/biểu mẫu tại {context_id}"
 
     return {
         "model": model,
         "reasoning_effort": effort,
-        "max_output_tokens": 600,
+        "max_output_tokens": max_tokens,
         "temperature": 0.0,
         "send_image": send_image,
         "use_visual_decision": use_visual,
