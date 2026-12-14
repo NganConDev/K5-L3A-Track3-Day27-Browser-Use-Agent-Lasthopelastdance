@@ -1,33 +1,21 @@
 """Mô-đun [4] — Định tuyến 5 model Gemini, cắt khối `SKILL.md` & bật thị giác kệ ảnh (`harness/agent/router.py`)."""
 from __future__ import annotations
 
+import re
+from typing import Literal
+
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
-    """Chọn model Gemini từ `harness/runtime/config/models_allowed.json`, khối `context_id` và cờ thị giác `use_visual_decision`.
+    return route_for_profile(snapshot, ctx, profile="competition")
 
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Router   # $0, kiểm định tuyến model & không đếm screen_index
 
-    Bản nền đang chạy (Naive Baseline):
-      Luôn trả về model chat rẻ nhất (`cheapest_chat_model()`) với `reasoning_effort="low"`,
-      `use_visual_decision=False`, `send_image=False`, `context_id=None`. Nhờ vậy bản nền chạy `--live`
-      rất rẻ (theo đơn giá thấp nhất trong `harness/runtime/config/models_allowed.json`) nhưng sẽ bị "mù chữ" ở Phòng Kệ 6 Ảnh (không bật `gemini-decision-1`) và gửi trọn
-      `SKILL.md` ở mọi bước.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Tên `model` PHẢI nằm trong 5 model chat của `harness/runtime/config/models_allowed.json` (tuyệt đối không
-        gán `gemini-decision-1` vào khóa `"model"` — công cụ thị giác chỉ bật qua `use_visual_decision=True`).
-      - Không rẽ nhánh theo `screen_index` hay `step_index` (thứ tự phòng đảo giữa Đề 1 / Đề 2 / Đề ẩn).
-      - Phát hiện kệ ảnh có nhiều `role="img"` thiếu mô tả chi tiết bìa sách để bật `use_visual_decision=True`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cân bằng giữa chất lượng suy luận (`A`, `S`) và chi phí chuẩn (`E`, thưởng `+5` khi `T <= 0,5 × T₀`):
-      chọn bậc model nào cho bước đọc chữ thường vs bước đối soát thu ngân/quy chế phức tạp, mức
-      `reasoning_effort`, và có cắt `context_id` trong `harness/SKILL.md` để giảm ~50% token hay không.
-    """
+def route_for_profile(
+    snapshot: Snapshot, ctx: StepContext, *, profile: Literal["competition", "exploration"]
+) -> ModelRoute:
+    """Only the local exploration adapter opts into teacher routing."""
     refs = snapshot.get("refs") or []
     img_refs = [r for r in refs if r.get("role") == "img"]
     has_alert = bool(snapshot.get("alerts"))
@@ -36,20 +24,23 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     upgrade_requested = bool(ctx.get("weak_requested_upgrade"))
 
     text_low = str(snapshot.get("text") or "").lower()
-    ref_blob = " ".join(
-        f"{r.get('name', '')} {r.get('region', '')}" for r in refs
-    ).lower()
-    combined = f"{text_low} {ref_blob}"
-
     # 1. Xác định context_id thuần theo cấu trúc WAI-ARIA (không dùng screen_index)
     #    Chú ý: KHÔNG để tên cửa dẫn sang phòng kế (vd. "Cửa ... sang Buồng Khí Áp (đang khoá)") đánh lừa!
-    text_clean = text_low
     ref_blob_no_doors = " ".join(
         f"{r.get('name', '')} {r.get('region', '')}"
         for r in refs
         if "cửa " not in str(r.get("name") or "").lower()
     ).lower()
-    combined = f"{text_clean} {ref_blob_no_doors}"
+    combined = f"{text_low} {ref_blob_no_doors}"
+
+    # The dedicated tool consumes numbered shelf slots. An arbitrary grid
+    # (even with many images) must instead reach the masked screenshot hook.
+    slots = [r for r in img_refs if re.search(r"vị trí [0-9]$", r.get("name", "").lower())]
+    sensitive = has_otp_input or any(r.get("input_type") == "password" for r in refs)
+    use_visual = not sensitive and len(slots) >= 2 and any(
+        word in combined for word in ("ấn bản", "kệ sách", "giá trưng bày", "vật phẩm")
+    )
+    send_image = not sensitive and not use_visual and bool(img_refs or snapshot.get("visual_regions"))
 
     context_id: str | None = None
     if has_otp_input or any(
@@ -60,7 +51,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         k in combined for k in ("trạm điều khiển tủ", "buồng khí áp", "bao gói", "tủ kính khí áp", "quy chế bảo quản", "hồ sơ ấn bản", "hồ sơ vật phẩm")
     ):
         context_id = "khi_ap"
-    elif len(img_refs) >= 3 or any(
+    elif use_visual or any(
         k in combined for k in ("mục lục", "hộp khoá đồng", "hộp khóa đồng", "ngăn thẻ", "tờ dặn", "kệ sách", "giá trưng bày")
     ):
         context_id = "muc_luc"
@@ -69,11 +60,8 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     ):
         context_id = "tien_sanh"
 
-    # 2. Phát hiện kệ nhiều ảnh thiếu mô tả chi tiết -> bật gemini-decision-1
-    use_visual = len(img_refs) >= 4 or (
-        len(img_refs) >= 2 and any("vị trí" in str(r.get("name") or "").lower() for r in img_refs)
-    )
-    send_image = bool(use_visual)
+    if send_image and context_id is None:
+        context_id = "visual"
 
     # Phát hiện lặp hành động cùng nút từ progress_log.tried_actions_log
     # Loại trừ nút xoay bánh số khoá đồng (bánh số / tăng / giảm) vì cần bấm lặp hợp lệ
@@ -122,6 +110,12 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         effort = "low"
         max_tokens = 2048
         reason = f"nâng bậc trung bình cho bước chọn quy chế/phương án tại {context_id}"
+
+    if profile == "exploration" and send_image:
+        model, effort, max_tokens = "gemini-3.5-flash-lite", "medium", None
+        reason = "exploration: kiểm tra chứng cứ thị giác chưa có mô tả"
+    elif send_image:
+        reason = "đối chiếu ảnh chụp với các điều khiển đang hiển thị"
 
     return {
         "model": model,

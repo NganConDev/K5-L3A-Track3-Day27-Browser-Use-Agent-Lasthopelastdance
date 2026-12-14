@@ -10,6 +10,24 @@ from harness.runtime.types import MAX_SNAPSHOT_CHARS, RefItem, Snapshot
 INVISIBLE_OPACITY = 0.05
 
 
+def _visual_regions(page: Any) -> list[dict[str, int]]:
+    """Locate graphics omitted from collect_raw, without creating actionable refs."""
+    graphics = page.locator(
+        'main :is(img:not([alt]), img[alt=""], canvas, svg, [role="img"]:not(img))'
+        ':not([aria-hidden="true"]):visible'
+    )
+    regions = []
+    for node in graphics.all()[:24]:
+        try:
+            box = node.bounding_box(timeout=250)
+        except Exception:
+            # A transient graphic can disappear while a panel is being rebuilt.
+            continue
+        if box and min(box["width"], box["height"]) >= 24:
+            regions.append({key: round(value) for key, value in box.items()})
+    return regions
+
+
 def observe_page(page: Any, seq: int) -> Snapshot:
     """Thu thập `Snapshot` DOM/WAI-ARIA sạch từ trình duyệt (tách biệt hoàn toàn khỏi Working Memory).
 
@@ -72,6 +90,7 @@ def observe_page(page: Any, seq: int) -> Snapshot:
         "refs": refs,
         "text": str(raw.get("text") or "")[:MAX_SNAPSHOT_CHARS],
         "ax_tree": aria_tree(page),
+        "visual_regions": _visual_regions(page),
         "alerts": list(raw.get("alerts") or []),
         "statuses": list(raw.get("statuses") or []),
         "url": str(raw.get("url") or ""),
