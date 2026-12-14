@@ -65,8 +65,8 @@ def run_agent_step(
         system_prompt=sys_p,
         user_text=repair_prompt,
         model=str(route.get("model") or ""),
-        reasoning_effort="low",
-        max_output_tokens=route.get("max_output_tokens"),
+        reasoning_effort="none",
+        max_output_tokens=None,
         temperature=0.0,
         send_image=False,
     )
