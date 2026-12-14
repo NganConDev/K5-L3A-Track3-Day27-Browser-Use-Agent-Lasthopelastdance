@@ -1,6 +1,7 @@
 """Mô-đun [5] — Nén & tổ chức ngữ cảnh gửi cho LLM ở mỗi bước (`harness/agent/compress_context.py`)."""
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Mapping
 
@@ -18,7 +19,6 @@ def compress_context(
     default_prompt: str,
 ) -> str:
     """Tinh gọn `default_prompt` trước khi `harness/runtime/runner.py` gắn vào `ctx["compressed_prompt"]`."""
-    _ = (snapshot, route, ctx)
     text = str(default_prompt or "")
     if not text.strip():
         return default_prompt
@@ -40,6 +40,18 @@ def compress_context(
 
     cleaned = re.sub(r"<ax_tree>(.*?)</ax_tree>", _compact_ax, cleaned, flags=re.DOTALL)
     cleaned = cleaned.strip()
+
+    if route.get("send_image") and not route.get("use_visual_decision"):
+        # Pixel positions are not DOM order. Anonymous boxes are evidence only.
+        boxes = [(r.get("ref"), r.get("bbox")) for r in snapshot.get("refs", [])
+                 if r.get("bbox") and r.get("role") in ("img", "button", "radio", "checkbox")]
+        boxes.extend((None, box) for box in snapshot.get("visual_regions", []))
+        geometry = [[ref, box["x"], box["y"], box["width"], box["height"]]
+                    for ref, box in boxes[:64] if all(k in box for k in ("x", "y", "width", "height"))]
+        if geometry:
+            hint = "\n<boxes_ref_x_y_w_h>" + json.dumps(geometry, separators=(",", ":")) + "</boxes_ref_x_y_w_h>"
+            if len(cleaned) + len(hint) <= _MAX_PROMPT_CHARS:
+                cleaned += hint
 
     if not cleaned:
         return default_prompt[:_MAX_PROMPT_CHARS]
