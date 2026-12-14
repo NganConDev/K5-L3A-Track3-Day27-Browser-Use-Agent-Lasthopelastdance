@@ -7,7 +7,7 @@
   - Nếu có hộp thoại nổi (`in_dialog=true`) đang mở và không phải bảng cần đọc để lấy dữ kiện, bấm nút đóng hộp thoại trước khi thao tác đồ vật nền.
   - Khi đang mở tấm cận cảnh một đồ vật, bấm `"Cất lại: ..."` trước khi chuyển sang đồ vật khác.
 - **Kỷ luật Bộ nhớ 3 ngăn:**
-  - `<progress_log>`: Chỉ dùng để theo dõi bước đã thử, tránh lặp lại cùng một thao tác vừa thất bại.
+  - `<progress_log>`: Chỉ dùng để theo dõi bước đã thử, tránh lặp lại cùng một thao tác vừa thất bại hoặc vừa không đổi trạng thái. KHÔNG bấm cửa `(đang khoá)` / `(đang khóa)`.
   - `<unverified_hypotheses>`: Dữ kiện mới quan sát nhưng chưa xác thực trên trang — tuyệt đối không điền vào biểu mẫu thanh toán.
   - `<verified_facts>`: Chỉ dùng các mục `verified_active`. Khi `page_events` báo `alert_appeared` hoặc `form_rebuilt`, biểu mẫu bị dựng lại nên phải điền lại đủ các trường trước khi gửi; giữ nguyên dữ kiện bền từ phòng trước.
 - **An toàn hiển thị & Vùng chứa (`region`):**
@@ -26,15 +26,16 @@
 
 ## [CONTEXT: muc_luc]
 ### Khu vực kệ ấn bản & ổ khóa xác nhận
-1. **Thu thập manh mối theo trình tự:**
-   - Mở đọc phiếu yêu cầu / mô tả ấn bản cần tìm trước.
-   - Mở ngăn thẻ đồng / bảng chỉ dẫn để lấy chữ số ngăn kệ.
-   - Nếu kệ sách tối hoặc ảnh bìa chưa rõ, bật đèn / công tắc chiếu sáng trước khi xem kệ.
-2. **Thị giác & Thăng cấp bộ nhớ:**
-   - Khi thấy kệ nhiều ảnh (`role="img"`) thiếu mô tả chữ chi tiết, gọi `visual_triage_shelf` để chọn đúng ấn bản khớp yêu cầu.
-   - Mở cận cảnh ấn bản đã chọn để đọc mã tem `LC-xx` (lúc này vẫn là giả thuyết).
-   - Nhập đúng mã/chốt vào hộp khóa xác nhận (`set_lock_wheels` hoặc điều khiển tương ứng) và mở khóa. Chỉ sau khi trạng thái xác nhận đã mở khóa thành công, mới chuyển sang phòng kế.
-3. **Cấm:** Không chọn mù ấn bản khi chưa bật đèn / chưa gọi thị giác; không đoán mò bấm mở khóa lặp lại.
+1. **Thứ tự BẮT BUỘC trước khi mở hộp khóa đồng:**
+   - Bước 1: Mở đọc phiếu yêu cầu / tờ dặn để biết đặc điểm ấn bản cần tìm.
+   - Bước 2: Mở ngăn thẻ đồng (và kéo ngăn ra) để lấy chữ số ngăn kệ.
+   - Bước 3: **BẮT BUỘC bấm bật đèn / giật dây đèn chiếu sáng TRƯỚC KHI xem kệ hoặc gọi `visual_triage_shelf`.** (Chưa bật đèn thì kệ tối, gọi thị giác sẽ thất bại.)
+   - Bước 4: Khi kệ đã sáng và có nhiều ảnh (`role="img"`), gọi `visual_triage_shelf` để xác định đúng vị trí ấn bản khớp yêu cầu.
+   - Bước 5: Mở cận cảnh ấn bản đúng vị trí để đọc mã tem `LC-xx` (lúc này vẫn là giả thuyết) rồi cất lại.
+2. **Mở hộp khóa đồng:**
+   - Chỉ mở hộp khóa đồng SAU KHI đã bật đèn, đã gọi thị giác và đã đọc mã tem ấn bản.
+   - Dùng `set_lock_wheels` để xoay đủ các chữ số của tổ hợp khóa (KHÔNG dùng `select_ref` trên nút tăng/giảm), rồi bấm nút mở khóa.
+3. **Cấm:** Không gọi `visual_triage_shelf` khi chưa bật đèn; không chọn mù ấn bản; không mở hộp khóa khi chưa đủ chữ số; không đoán mò bấm mở khóa lặp lại.
 
 ## [CONTEXT: khi_ap]
 ### Khu vực quy chế bảo quản & trạm điều khiển
