@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any, Callable, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+_MAX_RECOVERY_MODEL_CALLS = 48
+_MAX_RECOVERY_NO_PROGRESS = 4
+_MAX_RECOVERY_SECONDS = 240.0
 
 
 def _extract_action_dict(resp: Any) -> dict[str, Any] | None:
@@ -70,6 +74,43 @@ def _check_action(
     return ""
 
 
+def _recovery_fingerprint(snapshot: Snapshot) -> str:
+    """Hash only observable state; generated ref IDs must not count as progress."""
+    refs = [
+        (r.get("role"), r.get("name"), r.get("region"), r.get("checked"),
+         r.get("aria_invalid"), tuple(r.get("options") or ()), r.get("opacity"))
+        for r in snapshot.get("refs", [])
+    ]
+    value = {
+        "text": snapshot.get("text", ""),
+        "ax_tree": snapshot.get("ax_tree", ""),
+        "refs": refs,
+        "alerts": tuple(snapshot.get("alerts") or ()),
+        "statuses": tuple(snapshot.get("statuses") or ()),
+    }
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _recovery_guard(snapshot: Snapshot, ctx: StepContext) -> dict[str, Any] | None:
+    """Stop repeated invalid/wait recovery before it becomes an unmetered loop."""
+    state = ctx.setdefault("_agent_recovery", {})
+    now = time.monotonic()
+    started = float(state.setdefault("started_at", now))
+    if now - started >= _MAX_RECOVERY_SECONDS:
+        return {"type": "done", "reason": "bounded recovery elapsed-time budget exceeded"}
+    if int(state.get("model_calls", 0)) >= _MAX_RECOVERY_MODEL_CALLS:
+        return {"type": "done", "reason": "bounded recovery model-call budget exceeded"}
+    fingerprint = _recovery_fingerprint(snapshot)
+    if fingerprint == state.get("last_fingerprint"):
+        state["no_progress_cycles"] = int(state.get("no_progress_cycles", 0)) + 1
+    else:
+        state["no_progress_cycles"] = 0
+    state["last_fingerprint"] = fingerprint
+    if int(state.get("no_progress_cycles", 0)) >= _MAX_RECOVERY_NO_PROGRESS:
+        return {"type": "done", "reason": "bounded recovery detected no observable progress"}
+    return None
+
+
 def run_agent_step(
     snapshot: Snapshot,
     route: Mapping[str, Any],
@@ -77,6 +118,9 @@ def run_agent_step(
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
     """One metered proposal and at most one correction, retaining visual evidence."""
+    guarded = _recovery_guard(snapshot, ctx)
+    if guarded is not None:
+        return guarded
     otp = [r for r in snapshot.get("refs", []) if r.get("autocomplete") == "one-time-code"
            and r.get("ref") and float(r.get("opacity", 1)) >= 0.05]
     if len(otp) == 1:
@@ -101,12 +145,15 @@ def run_agent_step(
             temperature=route.get("temperature"),
             send_image=image,
         )
+        state = ctx.setdefault("_agent_recovery", {})
+        state["model_calls"] = int(state.get("model_calls", 0)) + 1
         action = _extract_action_dict(response)
         repair_json = action is None
         problem = _check_action(action, snapshot, route, tool_state)
         if action and action.get("type") == "done" and not correction:
             problem = "Chưa có xác nhận hoàn tất. Kiểm tra một hướng an toàn khác trước khi dừng."
         if not problem:
+            state["no_progress_cycles"] = 0
             return action
         correction = "\n\n" + problem + " Chỉ trả một JSON. Thiếu bằng chứng thì chờ hoặc quan sát thêm."
     return {"type": "wait", "reason": problem}
