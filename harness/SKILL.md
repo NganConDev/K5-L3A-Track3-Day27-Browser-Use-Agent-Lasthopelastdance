@@ -54,7 +54,7 @@
 2. **Điền biểu mẫu & Xử lý 2 tình huống sau Submit:**
    - Điền đủ mã tem ấn bản, tài khoản nhận, mức cọc, nguồn ví và tick cam kết (nếu có), rồi bấm Thanh toán cọc.
    - *Nếu trang báo lỗi thiếu trường / dựng lại form mới:* Kiểm tra lại toàn bộ trường trên form mới, điền lại đầy đủ 1 lần rồi mới bấm Thanh toán lại.
-   - *Nếu kết quả sau Submit mơ hồ / lỗi kết nối:* Mở hoặc đọc Sổ giao dịch (`read_orders`), đối chiếu đủ 5 cột (`order_ref` khớp chính xác `booking_code` không dính tiền tố, `stamp`, `receiver`, `amount`, `status == "PAID"`):
+   - *Nếu kết quả sau Submit mơ hồ / lỗi kết nối:* Đọc kết luận đối soát Sổ 5 cột (`verify_outcome`) trong `<route_and_tools>` — nếu đã báo `PROCEED_TO_OTP`, bấm NGAY `"Đã có biên lai — Nhập OTP"` (không cần mở lại Sổ giao dịch thủ công). Nếu tự đối chiếu Sổ giao dịch (`read_orders`), khớp đủ 5 cột (`order_ref` khớp chính xác `booking_code` không dính tiền tố, `stamp`, `receiver`, `amount`, `status == "PAID"`):
      - Có đúng 1 dòng `PAID` khớp đủ 5 cột → chọn phương án đã có biên lai để sang bước OTP.
      - Không có dòng `PAID` khớp (hoặc `FAILED`) → chọn phương án thử thanh toán lại 1 lần.
 3. **Điểm dừng bàn giao OTP (`autocomplete="one-time-code"`):**
