@@ -12,6 +12,31 @@ _TRAILING_WS_RE = re.compile(r"[ \t]+\n")
 _MAX_PROMPT_CHARS = 60_000
 
 
+_JSON_SECTION = re.compile(
+    r"^(?:<(?:progress_log|verified_facts|delegation|route_and_tools)>|interactive_refs:)\n(?=[{\[])",
+    re.MULTILINE,
+)
+
+
+def _compact_json(text: str) -> str:
+    """Remove JSON formatting only. Keep all fields, evidence and history entries."""
+    parts = []
+    end = 0
+    decoder = json.JSONDecoder()
+    for match in _JSON_SECTION.finditer(text):
+        start = match.end()
+        if start < end:
+            continue
+        try:
+            value, stop = decoder.raw_decode(text, start)
+            compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        except (ValueError, RecursionError):
+            continue
+        parts.extend((text[end:start], compact))
+        end = stop
+    return "".join(parts) + text[end:]
+
+
 def compress_context(
     snapshot: Snapshot,
     route: Mapping[str, Any],
@@ -24,7 +49,7 @@ def compress_context(
         return default_prompt
 
     # 1. Loại khoảng trắng dư thừa cuối dòng và gộp dòng trống liên tiếp
-    cleaned = _TRAILING_WS_RE.sub("\n", text)
+    cleaned = _TRAILING_WS_RE.sub("\n", _compact_json(text))
     cleaned = _MULTI_NL_RE.sub("\n\n", cleaned)
 
     # 2. Nếu có khối <ax_tree> quá dài (> 4500 ký tự), rút gọn bớt các dòng thụt lề chỉ chứa "generic:" trống
