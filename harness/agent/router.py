@@ -116,12 +116,12 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         max_tokens = 2048
         reason = "nâng bậc trung bình do có cảnh báo/lỗi/bấm lặp/yêu cầu nâng cấp"
     elif context_id in ("khi_ap", "thu_ngan") and any(
-        r.get("role") in ("combobox", "textbox", "checkbox") for r in refs
-    ):
+        r.get("role") == "combobox" for r in refs
+    ) and not has_otp_input:
         model = "gemini-3.1-flash-lite"
         effort = "low"
         max_tokens = 2048
-        reason = f"nâng bậc trung bình cho bước suy luận/biểu mẫu tại {context_id}"
+        reason = f"nâng bậc trung bình cho bước chọn quy chế/phương án tại {context_id}"
 
     return {
         "model": model,
