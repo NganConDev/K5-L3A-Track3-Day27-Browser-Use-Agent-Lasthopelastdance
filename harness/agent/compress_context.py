@@ -27,15 +27,19 @@ def compress_context(
     cleaned = _TRAILING_WS_RE.sub("\n", text)
     cleaned = _MULTI_NL_RE.sub("\n\n", cleaned)
 
-    # 2. Nếu có khối <ax_tree> quá dài (> 4500 ký tự), rút gọn bớt các dòng thụt lề chỉ chứa "generic:" trống
+    # 2. Nếu có khối <ax_tree> quá dài (> 2000 ký tự), rút gọn bớt các dòng wrapper trống
+    #    (mọi phần tử tương tác đã có đầy đủ trong danh sách refs, không mất dữ kiện hay cảnh báo).
     def _compact_ax(m: re.Match[str]) -> str:
         inner = m.group(1)
-        if len(inner) <= 4500:
+        if len(inner) <= 2000:
             return m.group(0)
-        lines = [ln for ln in inner.splitlines() if ln.strip() and ln.strip() != "- generic:"]
+        lines = [
+            ln for ln in inner.splitlines()
+            if ln.strip() and ln.strip() not in ("- generic:", "- group:", "- paragraph:")
+        ]
         compacted = "\n".join(lines)
-        if len(compacted) > 4500:
-            compacted = compacted[:4480] + "\n... [ax_tree compacted]"
+        if len(compacted) > 2000:
+            compacted = compacted[:1980] + "\n... [ax_tree compacted]"
         return f"<ax_tree>\n{compacted}\n</ax_tree>"
 
     cleaned = re.sub(r"<ax_tree>(.*?)</ax_tree>", _compact_ax, cleaned, flags=re.DOTALL)
